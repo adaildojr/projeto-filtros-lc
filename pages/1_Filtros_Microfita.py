@@ -20,7 +20,7 @@ from ansys_export import (
 
 st.set_page_config(page_title="Filtros em Microfita Planar", layout="wide")
 st.title("Projeto de Filtros em Microfita Planar (Elementos Distribuídos)")
-st.caption("Passa-Baixa, Passa-Alta, Passa-Faixa e Rejeita-Faixa com Síntese Física, Layout 2D, Matriz ABCD, Equações e Exportação Ansys")
+st.caption("Passa-Baixa, Passa-Alta, Passa-Faixa e Rejeita-Faixa com Síntese Física, Layout 2D, Matriz ABCD, Equações e Exportação Ansys/DXF")
 
 UNIT_FACTORS = {"MHz": 1e6, "GHz": 1e9}
 

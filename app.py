@@ -55,6 +55,16 @@ def add_cutoff_markers(ax, f_arr, y_arr, f1, f2, scale, freq_unit, y_unit):
             )
 
 
+def safe_compute_bode(filter_type, resp, order, f1, f2, ripple_db, stopband_db, decades):
+    """Chama compute_bode com compatibilidade para 'Chebyshev' ou 'Chebyshev Tipo I'."""
+    try:
+        return compute_bode(filter_type, resp, order, f1, f2, ripple_db, stopband_db, decades=decades)
+    except ValueError:
+        if resp == "Chebyshev Tipo I":
+            return compute_bode(filter_type, "Chebyshev", order, f1, f2, ripple_db, stopband_db, decades=decades)
+        raise
+
+
 with st.sidebar:
     st.header("Parâmetros do Filtro")
     filter_type = st.selectbox("1. Tipo de Filtro", list(FILTER_INFO.keys()))
@@ -104,7 +114,6 @@ with st.sidebar:
 st.info(f"**{filter_type}:** {FILTER_INFO[filter_type]}")
 st.info(f"**Resposta {response_type}:** {RESPONSE_INFO[response_type]}")
 
-# Chamada compatível com a assinatura atual do filter_engine.py
 synth_params = inspect.signature(synthesize_lc).parameters
 if "cauer_type" in synth_params:
     result = synthesize_lc(
@@ -147,8 +156,8 @@ zoom_decades = st.slider(
 )
 x_scale_mode = st.radio("Escala do Eixo X", ["Logarítmica", "Linear"], horizontal=True)
 
-freqs, mag_db, phase_deg, gd_s = compute_bode(
-    filter_type, response_type, order, f1, f2, ripple_db, stopband_db, decades=zoom_decades
+freqs, mag_db, phase_deg, gd_s = safe_compute_bode(
+    filter_type, response_type, order, f1, f2, ripple_db, stopband_db, zoom_decades
 )
 
 responses_to_plot = ["Butterworth", "Chebyshev Tipo I", "Bessel"] if compare else [response_type]
@@ -160,8 +169,8 @@ for resp in responses_to_plot:
     if resp == response_type:
         curves[resp] = (freqs, mag_db, phase_deg, gd_s)
     else:
-        curves[resp] = compute_bode(
-            filter_type, resp, order, f1, f2, ripple_db, stopband_db, decades=zoom_decades
+        curves[resp] = safe_compute_bode(
+            filter_type, resp, order, f1, f2, ripple_db, stopband_db, zoom_decades
         )
 
 plot_fn = (

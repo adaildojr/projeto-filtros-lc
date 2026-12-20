@@ -11,11 +11,11 @@ def _extract_hfss_geometry(design: dict) -> dict:
     feed_len = max(4.0, 2.2 * w0)
     structure = design["structure"]
 
-    rects = []        # (x, y, dx, dy) na camada superior (z = h)
-    polys = []        # lista de [(x, y), ...] na camada superior (z = h)
-    copper_cuts = []  # (x, y, dx, dy) subtraídos da trilha superior
-    dgs_cuts = []     # (x, y, dx, dy) subtraídos do plano de terra (z = 0)
-    vias = []         # (cx, cy, radius) cilindros de z = 0 até z = h
+    rects = []
+    polys = []
+    copper_cuts = []
+    dgs_cuts = []
+    vias = []
 
     if structure in ("Linhas Acopladas em Paralelo", "Linhas Acopladas (Coupled Lines)"):
         x, yc = 0.0, 0.0
@@ -236,7 +236,6 @@ def generate_hfss_script(design: dict, er: float, z0: float, freqs_hz: np.ndarra
         'oEditor = oDesign.SetActiveEditor("3D Modeler")',
         'oEditor.SetModelUnits(["NAME:Units Parameter", "Units:=", "mm", "Rescale:=", False])',
         "",
-        "# 1. Material do Substrato",
         "oDefMgr = oProject.GetDefinitionManager()",
         "oDefMgr.AddMaterial([",
         '    "NAME:Substrato_Filtro",',
@@ -247,7 +246,6 @@ def generate_hfss_script(design: dict, er: float, z0: float, freqs_hz: np.ndarra
         '    "dielectric_loss_tangent:=", "0.002",',
         "])",
         "",
-        "# 2. Substrato e Plano de Terra",
         "oEditor.CreateBox([",
         '    "NAME:BoxParameters",',
         f'    "XPosition:=", "{sub_x0:.4f}mm", "YPosition:=", "{sub_y0:.4f}mm", "ZPosition:=", "0mm",',
@@ -260,7 +258,6 @@ def generate_hfss_script(design: dict, er: float, z0: float, freqs_hz: np.ndarra
         f'    "Width:=", "{sub_dx:.4f}mm", "Height:=", "{sub_dy:.4f}mm", "WhichAxis:=", "Z",',
         '], ["NAME:Attributes", "Name:=", "GroundPlane", "Color:=", "(192 192 192)", "Transparency:=", 0.2])',
         "",
-        "# 3. Trilhas de Cobre (Camada Superior z = h)",
     ]
 
     copper_names = []
@@ -301,7 +298,6 @@ def generate_hfss_script(design: dict, er: float, z0: float, freqs_hz: np.ndarra
 
     if geom["copper_cuts"]:
         cut_names = []
-        lines.append("\n# 3b. Recortes na Trilha Superior (Spurline / SRR)")
         for c_idx, (cx, cy, dx, dy) in enumerate(geom["copper_cuts"]):
             cname = f"CopperCut_{c_idx}"
             cut_names.append(cname)
@@ -318,7 +314,6 @@ def generate_hfss_script(design: dict, er: float, z0: float, freqs_hz: np.ndarra
 
     if geom["dgs_cuts"]:
         dgs_names = []
-        lines.append("\n# 3c. Recortes DGS no Plano de Terra (z = 0)")
         for d_idx, (dx0, dy0, dx, dy) in enumerate(geom["dgs_cuts"]):
             dname = f"DGS_Slot_{d_idx}"
             dgs_names.append(dname)
@@ -334,7 +329,6 @@ def generate_hfss_script(design: dict, er: float, z0: float, freqs_hz: np.ndarra
         )
 
     if geom["vias"]:
-        lines.append("\n# 4. Vias Metálicas ao Terra")
         for v_idx, (vx, vy, vr) in enumerate(geom["vias"]):
             lines.append(
                 f'oEditor.CreateCylinder(["NAME:CylinderParameters", "XCenter:=", "{vx:.4f}mm", "YCenter:=", "{vy:.4f}mm", '
@@ -346,12 +340,10 @@ def generate_hfss_script(design: dict, er: float, z0: float, freqs_hz: np.ndarra
     p2x, p2y, p2w = geom["port2"]
     lines.extend([
         "",
-        "# 5. Portas Concentradas (Lumped Ports) e Caixa de Radiação",
         f'oEditor.CreateRectangle(["NAME:RectangleParameters", "IsCovered:=", True, "XStart:=", "{p1x:.4f}mm", "YStart:=", "{p1y - p1w/2:.4f}mm", "ZStart:=", "0mm", "Width:=", "{p1w:.4f}mm", "Height:=", "{h_mm:.4f}mm", "WhichAxis:=", "X"], ["NAME:Attributes", "Name:=", "Port1_Sheet", "Color:=", "(255 0 0)"])',
         f'oEditor.CreateRectangle(["NAME:RectangleParameters", "IsCovered:=", True, "XStart:=", "{p2x:.4f}mm", "YStart:=", "{p2y - p2w/2:.4f}mm", "ZStart:=", "0mm", "Width:=", "{p2w:.4f}mm", "Height:=", "{h_mm:.4f}mm", "WhichAxis:=", "X"], ["NAME:Attributes", "Name:=", "Port2_Sheet", "Color:=", "(255 0 0)"])',
         f'oEditor.CreateBox(["NAME:BoxParameters", "XPosition:=", "{sub_x0:.4f}mm", "YPosition:=", "{sub_y0:.4f}mm", "ZPosition:=", "{-air_z_bot:.4f}mm", "XSize:=", "{sub_dx:.4f}mm", "YSize:=", "{sub_dy:.4f}mm", "ZSize:=", "{h_mm + air_z_top + air_z_bot:.4f}mm"], ["NAME:Attributes", "Name:=", "AirBox", "Transparency:=", 0.9, "MaterialValue:=", "\\"vacuum\\"", "SolveInside:=", True])',
         "",
-        "# 6. Condições de Contorno",
         'oBoundary = oDesign.GetModule("BoundarySetup")',
         'oBoundary.AssignPerfectE(["NAME:PerfE_Trace", "Objects:=", ["CopperTrace"], "InfGroundPlane:=", False])',
         'oBoundary.AssignPerfectE(["NAME:PerfE_Gnd", "Objects:=", ["GroundPlane"], "InfGroundPlane:=", False])',
@@ -359,7 +351,6 @@ def generate_hfss_script(design: dict, er: float, z0: float, freqs_hz: np.ndarra
         f'oBoundary.AssignLumpedPort(["NAME:1", "Objects:=", ["Port1_Sheet"], "RenormalizeAllTerminals:=", True, "DoDeembed:=", False, ["NAME:Modes", ["NAME:Mode1", "ModeNum:=", 1, "UseIntLine:=", True, ["NAME:IntLine", "Start:=", ["{p1x:.4f}mm", "{p1y:.4f}mm", "0mm"], "End:=", ["{p1x:.4f}mm", "{p1y:.4f}mm", "{h_mm:.4f}mm"]], "CharImp:=", "Zpi"]], "FullResistance:=", "{z0:.2f}ohm", "FullReactance:=", "0ohm"])',
         f'oBoundary.AssignLumpedPort(["NAME:2", "Objects:=", ["Port2_Sheet"], "RenormalizeAllTerminals:=", True, "DoDeembed:=", False, ["NAME:Modes", ["NAME:Mode1", "ModeNum:=", 1, "UseIntLine:=", True, ["NAME:IntLine", "Start:=", ["{p2x:.4f}mm", "{p2y:.4f}mm", "0mm"], "End:=", ["{p2x:.4f}mm", "{p2y:.4f}mm", "{h_mm:.4f}mm"]], "CharImp:=", "Zpi"]], "FullResistance:=", "{z0:.2f}ohm", "FullReactance:=", "0ohm"])',
         "",
-        "# 7. Setup de Solução e Varredura em Frequência",
         'oAnalysis = oDesign.GetModule("AnalysisSetup")',
         f'oAnalysis.InsertSetup("HfssDriven", ["NAME:Setup1", "Frequency:=", "{f_ref_ghz:.4f}GHz", "MaxDeltaS:=", 0.02, "MaximumPasses:=", 12, "MinimumPasses:=", 2, "MinimumConvergedPasses:=", 1, "PercentRefinement:=", 30])',
         f'oAnalysis.InsertFrequencySweep("Setup1", ["NAME:Sweep", "IsEnabled:=", True, "RangeType:=", "LinearCount", "RangeStart:=", "{f_start_ghz:.4f}GHz", "RangeEnd:=", "{f_stop_ghz:.4f}GHz", "RangeCount:=", 401, "Type:=", "Interpolating", "SaveFields:=", False])',
@@ -398,7 +389,6 @@ def generate_ansys_circuit_netlist(design: dict, er: float, z0: float, freqs_hz:
             td_ps = ((l_mm * 1e-3) * np.sqrt(er_eff) / C0) * 1e12
             node_idx += 1
             n_out = f"n{node_idx}"
-            lines.append(f"* Secao {sec['Seção']}: W={sec.get('W (mm)', design['line_z0']['w_mm']):.3f}mm, L={l_mm:.3f}mm")
             lines.append(f"T{elem_idx} {n_in} 0 {n_out} 0 Z0={zc:.3f} TD={td_ps:.4f}p")
             elem_idx += 1
 
@@ -407,7 +397,6 @@ def generate_ansys_circuit_netlist(design: dict, er: float, z0: float, freqs_hz:
             l_mm = sec["L (mm)"]
             td_ps = ((l_mm * 1e-3) * np.sqrt(sec["ε_eff"]) / C0) * 1e12
             n_open = f"n_open_{elem_idx}"
-            lines.append(f"* Open Stub {sec['Seção']}: W={sec['W (mm)']:.3f}mm, L={l_mm:.3f}mm")
             lines.append(f"T{elem_idx} {n_in} 0 {n_open} 0 Z0={zc:.3f} TD={td_ps:.4f}p")
             lines.append(f"Ropen_{elem_idx} {n_open} 0 1e12")
             elem_idx += 1
@@ -416,15 +405,11 @@ def generate_ansys_circuit_netlist(design: dict, er: float, z0: float, freqs_hz:
             zc = sec["Zc (Ω)"]
             l_mm = sec["L (mm)"]
             td_ps = ((l_mm * 1e-3) * np.sqrt(sec["ε_eff"]) / C0) * 1e12
-            lines.append(f"* Short Stub {sec['Seção']}: W={sec['W (mm)']:.3f}mm, L={l_mm:.3f}mm")
             lines.append(f"T{elem_idx} {n_in} 0 0 0 Z0={zc:.3f} TD={td_ps:.4f}p")
             elem_idx += 1
 
         elif kind in ("radial_stub", "butterfly_radial_stub"):
             c_eq_pf = (sec["g_k"] / (z0 * 2.0 * np.pi * f_ref_hz)) * 1e12
-            lines.append(
-                f"* Radial/Butterfly Stub {sec['Seção']}: ri={sec['r_i (mm)']:.2f}mm, ro={sec['r_o (mm)']:.2f}mm, alpha={sec['α (°)']:.0f}deg"
-            )
             lines.append(f"Crad_{elem_idx} {n_in} 0 {c_eq_pf:.4f}p")
             elem_idx += 1
 
@@ -437,10 +422,6 @@ def generate_ansys_circuit_netlist(design: dict, er: float, z0: float, freqs_hz:
             z_inv = z0 / max(z0j, 1e-4)
             node_idx += 1
             n_out = f"n{node_idx}"
-            lines.append(
-                f"* Secao Acoplada {sec['Seção']}: Z0e={sec['Z0e (Ω)']:.2f}, Z0o={sec['Z0o (Ω)']:.2f}, "
-                f"W={sec['W (mm)']:.3f}mm, S={sec['S (mm)']:.3f}mm, L={l_mm:.3f}mm"
-            )
             lines.append(f"Tinv_{elem_idx} {n_in} 0 {n_out} 0 Z0={z_inv:.3f} TD={td_ps:.4f}p")
             elem_idx += 1
 
@@ -457,7 +438,6 @@ def generate_ansys_circuit_netlist(design: dict, er: float, z0: float, freqs_hz:
         elif kind in ("spurline_notch", "srr_notch", "dgs_notch"):
             node_idx += 1
             n_out = f"n{node_idx}"
-            lines.append(f"* Ressoador Notch {sec['Seção']}: {sec['Elemento']}")
             lines.append(f"Lnotch_{elem_idx} {n_in} {n_out} {sec['L_eq (nH)']:.4f}n")
             lines.append(f"Cnotch_{elem_idx} {n_in} {n_out} {sec['C_eq (pF)']:.4f}p")
             elem_idx += 1
@@ -598,124 +578,65 @@ def generate_lc_ansys_circuit_netlist(
         ".END",
     ])
     return "\n".join(lines) + "\n"
-    
-    def _dxf_closed_polyline(layer: str, points: list[tuple[float, float]]) -> list[str]:
+
+
+def _dxf_closed_polyline(layer: str, points: list[tuple[float, float]]) -> list[str]:
     """Cria uma polilinha 2D fechada no padrão DXF R12 (AC1009)."""
-    out = [
-        "0", "POLYLINE",
-        "8", layer,
-        "66", "1",
-        "70", "1",
-    ]
+    out = ["0", "POLYLINE", "8", layer, "66", "1", "70", "1"]
     for px, py in points:
-        out.extend([
-            "0", "VERTEX",
-            "8", layer,
-            "10", f"{px:.4f}",
-            "20", f"{py:.4f}",
-            "30", "0.0",
-        ])
+        out.extend(["0", "VERTEX", "8", layer, "10", f"{px:.4f}", "20", f"{py:.4f}", "30", "0.0"])
     out.extend(["0", "SEQEND", "8", layer])
     return out
 
 
 def _dxf_rect(layer: str, x: float, y: float, dx: float, dy: float) -> list[str]:
-    return _dxf_closed_polyline(layer, [
-        (x, y),
-        (x + dx, y),
-        (x + dx, y + dy),
-        (x, y + dy),
-    ])
+    return _dxf_closed_polyline(layer, [(x, y), (x + dx, y), (x + dx, y + dy), (x, y + dy)])
 
 
 def generate_dxf_layout(design: dict) -> str:
-    """
-    Gera arquivo DXF R12 (mm) com camadas separadas para CAD, CNC/fotolitografia,
-    KiCad, CST, ADS e Ansys HFSS.
-    """
+    """Gera arquivo DXF R12 (mm) com camadas separadas para CAD, CNC, CST, ADS e HFSS."""
     geom = _extract_hfss_geometry(design)
     h_mm = float(design["h_mm"])
     xmin, xmax, ymin, ymax = geom["bbox"]
     margin_y = max(8.0, 5.0 * h_mm)
 
     layers = [
-        ("TOP_COPPER", 30),     # Laranja
-        ("COPPER_CUTS", 1),     # Vermelho
-        ("GROUND_DGS", 4),      # Ciano
-        ("VIAS", 2),            # Amarelo
-        ("BOARD_OUTLINE", 3),   # Verde
+        ("TOP_COPPER", 30),
+        ("COPPER_CUTS", 1),
+        ("GROUND_DGS", 4),
+        ("VIAS", 2),
+        ("BOARD_OUTLINE", 3),
     ]
 
     dxf = [
-        "0", "SECTION",
-        "2", "HEADER",
+        "0", "SECTION", "2", "HEADER",
         "9", "$ACADVER", "1", "AC1009",
         "9", "$MEASUREMENT", "70", "1",
         "0", "ENDSEC",
-        "0", "SECTION",
-        "2", "TABLES",
-        "0", "TABLE",
-        "2", "LTYPE",
-        "70", "1",
-        "0", "LTYPE",
-        "2", "CONTINUOUS",
-        "70", "0",
-        "3", "Solid line",
-        "72", "65",
-        "73", "0",
-        "40", "0.0",
+        "0", "SECTION", "2", "TABLES",
+        "0", "TABLE", "2", "LTYPE", "70", "1",
+        "0", "LTYPE", "2", "CONTINUOUS", "70", "0", "3", "Solid line", "72", "65", "73", "0", "40", "0.0",
         "0", "ENDTAB",
-        "0", "TABLE",
-        "2", "LAYER",
-        "70", str(len(layers)),
+        "0", "TABLE", "2", "LAYER", "70", str(len(layers)),
     ]
 
     for name, color in layers:
-        dxf.extend([
-            "0", "LAYER",
-            "2", name,
-            "70", "0",
-            "62", str(color),
-            "6", "CONTINUOUS",
-        ])
+        dxf.extend(["0", "LAYER", "2", name, "70", "0", "62", str(color), "6", "CONTINUOUS"])
 
-    dxf.extend([
-        "0", "ENDTAB",
-        "0", "ENDSEC",
-        "0", "SECTION",
-        "2", "ENTITIES",
-    ])
+    dxf.extend(["0", "ENDTAB", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"])
 
-    # Contorno da placa
-    dxf.extend(_dxf_rect(
-        "BOARD_OUTLINE", xmin, ymin - margin_y, xmax - xmin, (ymax - ymin) + 2.0 * margin_y
-    ))
+    dxf.extend(_dxf_rect("BOARD_OUTLINE", xmin, ymin - margin_y, xmax - xmin, (ymax - ymin) + 2.0 * margin_y))
 
-    # Trilhas retangulares e polígonos radiais (camada superior)
     for rx, ry, dx, dy in geom["rects"]:
         dxf.extend(_dxf_rect("TOP_COPPER", rx, ry, dx, dy))
     for pts in geom["polys"]:
         dxf.extend(_dxf_closed_polyline("TOP_COPPER", pts))
-
-    # Recortes na trilha superior (Spurline / SRR)
     for cx, cy, dx, dy in geom["copper_cuts"]:
         dxf.extend(_dxf_rect("COPPER_CUTS", cx, cy, dx, dy))
-
-    # Recortes DGS no plano de terra
     for dx0, dy0, dx, dy in geom["dgs_cuts"]:
         dxf.extend(_dxf_rect("GROUND_DGS", dx0, dy0, dx, dy))
-
-    # Vias metálicas ao terra
     for vx, vy, vr in geom["vias"]:
-        dxf.extend([
-            "0", "CIRCLE",
-            "8", "VIAS",
-            "10", f"{vx:.4f}",
-            "20", f"{vy:.4f}",
-            "30", "0.0",
-            "40", f"{vr:.4f}",
-        ])
+        dxf.extend(["0", "CIRCLE", "8", "VIAS", "10", f"{vx:.4f}", "20", f"{vy:.4f}", "30", "0.0", "40", f"{vr:.4f}"])
 
     dxf.extend(["0", "ENDSEC", "0", "EOF"])
     return "\n".join(dxf) + "\n"
-    
