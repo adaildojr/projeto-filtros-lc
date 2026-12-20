@@ -1,0 +1,22 @@
+
+Tipo de Filtro	Estruturas Recomendadas	Comportamento Físico Principal	Vantagens e Aplicações Típicas
+Passa-Baixa (Low-Pass) - Alterna seções de trilhas estreitas (alta impedância / indutivas) com trilhas largas ou leques abertos (baixa impedância / capacitivos).	Não exige furos/vias ao terra. Degraus são compactos para suprimir harmônicos; tocos radiais oferecem corte rápido e banda larga:
+• Impedância em Degraus (Stepped-Impedance)
+• Tocos em Aberto (Open Stubs)
+• Tocos Radiais (Radial / Butterfly Stubs)	
+
+Passa-Alta (High-Pass) - Tocos aterrados desviam baixas frequências como indutores; acoplamentos e fendas no terra criam capacitância em série.	Tocos em curto garantem banda larga (exigem vias); linhas acopladas e DGS dispensam vias, ideais para integração planar simples.
+• Tocos em Curto (Short-Circuit Stubs)
+• Linhas Acopladas (Coupled Lines)
+• Terra Defeituoso (DGS)	
+
+Passa-Faixa (Band-Pass) - Ressoadores de \(\lambda/2\) ou \(\lambda/4\) acoplados eletromagneticamente entre si transferem energia apenas na frequência de ressonância.	Hairpin dobra as linhas para economizar espaço (sem vias). Interdigital e Combline (com vias) oferecem excelente rejeição fora da banda. 
+• Linhas Acopladas em Paralelo
+• Ressoadores em Grampo (Hairpin)
+• Interdigital e Combline
+
+Rejeita-Faixa (Band-Stop / Notch) - Elementos ressonantes acoplados à linha principal refletem um curto-circuito para a linha apenas na frequência central de rejeição.	Spurline e DGS são extremamente compactos (ficam sob ou dentro da própria trilha) e criam entalhes (notches) muito estreitos e profundos. 
+• Tocos em Aberto de \(\lambda/4\)
+• Ressoadores em Anel Aberto (Split-Ring / Spurline)
+• Fendas DGS Ressonantes
+

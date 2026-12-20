@@ -1,9 +1,11 @@
+import inspect
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import streamlit as st
 from filter_engine import synthesize_lc, compute_bode, scale_time_axis
 from schematic import draw_filter_schematic
+from ansys_export import generate_lc_ansys_circuit_netlist
 
 st.set_page_config(page_title="Projeto de Filtros LC", layout="wide")
 st.title("Projeto de Filtros Passivos LC (Ordem 1 a 9)")
@@ -18,7 +20,7 @@ FILTER_INFO = {
 RESPONSE_INFO = {
     "Butterworth": "Resposta maximamente plana na faixa passante (sem ripple). Oferece transição suave e bom compromisso geral entre seletividade e fase.",
     "Chebyshev Tipo I": "Transição mais abrupta que o Butterworth para a mesma ordem, ao custo de ondulação (ripple) controlada na faixa passante.",
-    "Chebyshev Tipo II": "Faixa passante plana (sem ripple) e ondulação na faixa de rejeição, obtida com zeros de transmissão finitos (tanques LC).",
+    "Chebyshev Tipo II": "Faixa passante maximamente plana e ondulação na faixa de rejeição, gerada por zeros de transmissão finitos.",
     "Bessel": "Otimizado para atraso de grupo constante (fase linear), preservando a forma de onda de pulsos sem overshoot, porém com transição mais lenta.",
     "Elíptico (Cauer)": "Maior seletividade possível para uma dada ordem, apresentando ripple tanto na faixa passante quanto na faixa de rejeição.",
 }
@@ -60,18 +62,14 @@ with st.sidebar:
     order = st.slider("3. Ordem do Filtro (N)", min_value=1, max_value=9, value=5)
     z0 = st.number_input("Impedância Característica Z0 (Ω)", min_value=1.0, value=50.0)
 
-    first_element = "Série"
+    cauer_type = "Cauer I"
     if response_type in ["Elíptico (Cauer)", "Chebyshev Tipo II"]:
         cauer_type = st.radio(
             "Topologia Cauer",
-            [
-                "Cauer I (Pi - Tanque LC paralelo em série)",
-                "Cauer II (T - Tanque LC série em shunt)",
-            ],
+            ["Cauer I (Pi / Shunt-first)", "Cauer II (T / Série-first)"],
         )
-        cauer_code = "Cauer I" if cauer_type.startswith("Cauer I") else "Cauer II"
+        first_element = "Shunt" if cauer_type.startswith("Cauer I") else "Série"
     else:
-        cauer_code = "Cauer I"
         topology_labels = {
             "Passa-Baixa": ["Série (Indutor em série - Topologia T)", "Shunt (Capacitor em paralelo - Topologia Pi)"],
             "Passa-Alta": ["Série (Capacitor em série - Topologia T)", "Shunt (Indutor em paralelo - Topologia Pi)"],
@@ -82,7 +80,7 @@ with st.sidebar:
 
     st.divider()
     st.subheader("Frequências de Corte")
-    freq_unit = st.selectbox("Unidade de Frequência", list(UNIT_FACTORS.keys()), index=3)  # Padrão: GHz
+    freq_unit = st.selectbox("Unidade de Frequência", list(UNIT_FACTORS.keys()), index=3)
     scale = UNIT_FACTORS[freq_unit]
 
     if filter_type in ["Passa-Baixa", "Passa-Alta"]:
@@ -106,10 +104,16 @@ with st.sidebar:
 st.info(f"**{filter_type}:** {FILTER_INFO[filter_type]}")
 st.info(f"**Resposta {response_type}:** {RESPONSE_INFO[response_type]}")
 
-# Cálculos dos componentes
-result = synthesize_lc(
-    filter_type, response_type, order, z0, f1, f2, ripple_db, stopband_db, first_element, cauer_code
-)
+# Chamada compatível com a assinatura atual do filter_engine.py
+synth_params = inspect.signature(synthesize_lc).parameters
+if "cauer_type" in synth_params:
+    result = synthesize_lc(
+        filter_type, response_type, order, z0, f1, f2,
+        ripple_db, stopband_db, first_element, cauer_type.split(" (")[0],
+    )
+else:
+    resp_compat = "Chebyshev" if response_type == "Chebyshev Tipo I" else response_type
+    result = synthesize_lc(filter_type, resp_compat, order, z0, f1, f2, ripple_db, first_element)
 
 # 2. Esquemático do Circuito
 if result["components"]:
@@ -126,26 +130,20 @@ st.caption(f"Fonte (Rs): {z0:.2f} Ω | Carga (RL): {result['r_load']:.2f} Ω")
 if result["note"]:
     st.warning(result["note"])
 else:
-    df = pd.DataFrame(result["components"])[
-        ["Componente", "Ramo", "g_k (Função)", "Sem Frequência (ω=1)", "Valor Final"]
-    ]
-    st.dataframe(df, use_container_width=True, hide_index=True)
+    df_all = pd.DataFrame(result["components"])
+    pref_cols = ["Componente", "Ramo", "g_k (Função)", "Sem Frequência (ω=1)", "Valor Final"]
+    show_cols = [c for c in pref_cols if c in df_all.columns] or ["Estágio", "Ramo", "Tipo", "Valor"]
+    st.dataframe(df_all[show_cols], use_container_width=True, hide_index=True)
 
 st.divider()
 
-# 4. Análise em Frequência com zoom no eixo X e marcadores de corte
+# 4. Análise em Frequência
 st.subheader(f"Análise em Frequência ({freq_unit})")
 
-compare = st.checkbox(
-    "Comparar respostas (Butterworth, Chebyshev I/II, Bessel e Elíptico)",
-    value=True,
-)
+compare = st.checkbox("Comparar respostas (Butterworth, Chebyshev Tipo I e Bessel)", value=True)
 zoom_decades = st.slider(
     "Zoom do Eixo X (décadas em torno da frequência central — menor valor = mais zoom)",
-    min_value=0.1,
-    max_value=3.0,
-    value=1.5,
-    step=0.1,
+    min_value=0.1, max_value=3.0, value=1.5, step=0.1,
 )
 x_scale_mode = st.radio("Escala do Eixo X", ["Logarítmica", "Linear"], horizontal=True)
 
@@ -153,11 +151,9 @@ freqs, mag_db, phase_deg, gd_s = compute_bode(
     filter_type, response_type, order, f1, f2, ripple_db, stopband_db, decades=zoom_decades
 )
 
-responses_to_plot = (
-    ["Butterworth", "Chebyshev Tipo I", "Chebyshev Tipo II", "Bessel", "Elíptico (Cauer)"]
-    if compare
-    else [response_type]
-)
+responses_to_plot = ["Butterworth", "Chebyshev Tipo I", "Bessel"] if compare else [response_type]
+if compare and response_type not in responses_to_plot:
+    responses_to_plot.append(response_type)
 
 curves = {}
 for resp in responses_to_plot:
@@ -230,3 +226,31 @@ with tab_gd:
     ax.legend()
     st.pyplot(fig, use_container_width=True)
     plt.close(fig)
+
+st.divider()
+
+# 5. Exportação para Ansys Circuit (AEDT)
+st.subheader("Exportação para Ansys Circuit (AEDT)")
+if result["components"]:
+    lc_netlist = generate_lc_ansys_circuit_netlist(
+        components=result["components"],
+        z0=z0,
+        r_load=result["r_load"],
+        freqs_hz=freqs,
+        filter_type=filter_type,
+        response_type=response_type,
+        order=order,
+    )
+    file_slug = f"filtro_lc_{filter_type}_{response_type}_{order}ord".lower().replace(" ", "_")
+    st.download_button(
+        label="Baixar Netlist LC — Ansys Circuit (.cir)",
+        data=lc_netlist,
+        file_name=f"{file_slug}.cir",
+        mime="text/plain",
+    )
+    st.caption(
+        "No Ansys Electronics Desktop: **File → Import → Nexxim Netlist (.cir)** "
+        "(já inclui portas `P1`/`P2` e varredura `.LNA`)."
+    )
+else:
+    st.info("A exportação de netlist LC está disponível quando os valores dos componentes L e C são sintetizados.")

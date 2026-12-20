@@ -11,10 +11,15 @@ from microstrip_engine import (
     simulate_ideal_lc_filter,
     draw_microstrip_layout,
 )
+from ansys_export import (
+    generate_hfss_script,
+    generate_ansys_circuit_netlist,
+    generate_touchstone_s2p,
+)
 
 st.set_page_config(page_title="Filtros em Microfita Planar", layout="wide")
 st.title("Projeto de Filtros em Microfita Planar (Elementos Distribuídos)")
-st.caption("Passa-Baixa, Passa-Alta, Passa-Faixa e Rejeita-Faixa com Síntese Física, Layout 2D, Matriz ABCD e Equações")
+st.caption("Passa-Baixa, Passa-Alta, Passa-Faixa e Rejeita-Faixa com Síntese Física, Layout 2D, Matriz ABCD, Equações e Exportação Ansys")
 
 UNIT_FACTORS = {"MHz": 1e6, "GHz": 1e9}
 
@@ -101,7 +106,7 @@ with st.sidebar:
         z_high = st.number_input("Impedância Alta Z_alta (Ω)", float(z0 + 1.0), 250.0, max(120.0, float(z0 + 10.0)), step=5.0)
         z_low = st.number_input("Impedância Baixa Z_baixa (Ω)", 5.0, float(z0 - 1.0), min(20.0, float(z0 - 10.0)), step=2.0)
 
-# Explicação da tabela para o filtro selecionado
+# Explicação do tipo de filtro
 info = FILTER_CATALOG[filter_type]
 col_i1, col_i2 = st.columns(2)
 col_i1.info(f"**Comportamento Físico Principal ({filter_type}):**\n\n{info['behavior']}")
@@ -120,7 +125,6 @@ design = synthesize_microstrip_filter(
 for w_msg in design["warnings"]:
     st.warning(w_msg)
 
-# Métricas principais
 m1, m2, m3, m4 = st.columns(4)
 m1.metric(f"Linha {z0:.0f} Ω (W0)", f"{design['line_z0']['w_mm']:.3f} mm", f"ε_eff = {design['line_z0']['er_eff']:.3f}")
 if is_band:
@@ -257,3 +261,46 @@ st.latex(
     r"S_{21}(f) = \frac{2\sqrt{Z_0 R_L}}{A R_L + B + C Z_0 R_L + D Z_0}, \qquad "
     r"S_{11}(f) = \frac{A R_L + B - C Z_0 R_L - D Z_0}{A R_L + B + C Z_0 R_L + D Z_0}"
 )
+
+st.divider()
+
+# 5. Exportação para Ansys HFSS e Ansys Circuit
+st.subheader("Exportação para Ansys HFSS e Ansys Circuit (AEDT)")
+
+base_name = f"filtro_{design['filter_class']}_{order}ord".replace(" ", "_").lower()
+hfss_py = generate_hfss_script(design, er, z0, freqs_hz)
+circuit_cir = generate_ansys_circuit_netlist(design, er, z0, freqs_hz)
+touchstone_s2p = generate_touchstone_s2p(
+    freqs_hz, s21_db, s11_db, phase_deg, z0, f"{filter_type} - {structure}"
+)
+
+exp1, exp2, exp3 = st.columns(3)
+with exp1:
+    st.download_button(
+        label="Baixar Script 3D — Ansys HFSS (.py)",
+        data=hfss_py,
+        file_name=f"{base_name}_hfss.py",
+        mime="text/x-python",
+        use_container_width=True,
+    )
+    st.caption("No AEDT: **Tools → Run Script...** (cria substrato, trilhas, vias, DGS, portas e sweep).")
+
+with exp2:
+    st.download_button(
+        label="Baixar Netlist — Ansys Circuit (.cir)",
+        data=circuit_cir,
+        file_name=f"{base_name}_circuit.cir",
+        mime="text/plain",
+        use_container_width=True,
+    )
+    st.caption("No AEDT: **File → Import → Nexxim Netlist** (já inclui portas e análise `.LNA`).")
+
+with exp3:
+    st.download_button(
+        label="Baixar Parâmetros S — Touchstone (.s2p)",
+        data=touchstone_s2p,
+        file_name=f"{base_name}.s2p",
+        mime="text/plain",
+        use_container_width=True,
+    )
+    st.caption("Importe como componente **N-Port** no Ansys Circuit ou sobreponha resultados no HFSS.")
