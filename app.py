@@ -49,4 +49,184 @@ def add_cutoff_markers(ax, f_arr, y_arr, f1, f2, scale, freq_unit, y_unit):
                 fontsize=8.5,
                 fontweight="bold",
                 color="crimson",
-                bbox=dict(boxstyle="round,pad=0
+                bbox=dict(boxstyle="round,pad=0.25", fc="white", ec="crimson", alpha=0.85),
+            )
+
+
+with st.sidebar:
+    st.header("Parâmetros do Filtro")
+    filter_type = st.selectbox("1. Tipo de Filtro", list(FILTER_INFO.keys()))
+    response_type = st.selectbox("2. Tipo de Resposta", list(RESPONSE_INFO.keys()))
+    order = st.slider("3. Ordem do Filtro (N)", min_value=1, max_value=9, value=5)
+    z0 = st.number_input("Impedância Característica Z0 (Ω)", min_value=1.0, value=50.0)
+
+    first_element = "Série"
+    if response_type in ["Elíptico (Cauer)", "Chebyshev Tipo II"]:
+        cauer_type = st.radio(
+            "Topologia Cauer",
+            [
+                "Cauer I (Pi - Tanque LC paralelo em série)",
+                "Cauer II (T - Tanque LC série em shunt)",
+            ],
+        )
+        cauer_code = "Cauer I" if cauer_type.startswith("Cauer I") else "Cauer II"
+    else:
+        cauer_code = "Cauer I"
+        topology_labels = {
+            "Passa-Baixa": ["Série (Indutor em série - Topologia T)", "Shunt (Capacitor em paralelo - Topologia Pi)"],
+            "Passa-Alta": ["Série (Capacitor em série - Topologia T)", "Shunt (Indutor em paralelo - Topologia Pi)"],
+            "Passa-Faixa": ["Série (LC em série - Topologia T)", "Shunt (LC em paralelo - Topologia Pi)"],
+            "Rejeita-Faixa": ["Série (LC paralelo em série - Topologia T)", "Shunt (LC série em paralelo - Topologia Pi)"],
+        }
+        first_element = st.radio("Primeiro Elemento", topology_labels[filter_type])
+
+    st.divider()
+    st.subheader("Frequências de Corte")
+    freq_unit = st.selectbox("Unidade de Frequência", list(UNIT_FACTORS.keys()), index=3)  # Padrão: GHz
+    scale = UNIT_FACTORS[freq_unit]
+
+    if filter_type in ["Passa-Baixa", "Passa-Alta"]:
+        f1_in = st.number_input(f"Frequência de Corte fc ({freq_unit})", min_value=0.001, value=2.4, format="%.3f")
+        f1 = f1_in * scale
+        f2 = None
+    else:
+        f1_in = st.number_input(f"Corte Inferior f1 ({freq_unit})", min_value=0.001, value=2.4, format="%.3f")
+        f2_in = st.number_input(f"Corte Superior f2 ({freq_unit})", min_value=f1_in + 0.001, value=2.5, format="%.3f")
+        f1 = f1_in * scale
+        f2 = f2_in * scale
+
+    ripple_db = 0.5
+    stopband_db = 40.0
+    if response_type in ["Chebyshev Tipo I", "Elíptico (Cauer)"]:
+        ripple_db = st.number_input("Ripple na Faixa Passante (dB)", min_value=0.01, max_value=3.0, value=0.5)
+    if response_type in ["Chebyshev Tipo II", "Elíptico (Cauer)"]:
+        stopband_db = st.number_input("Atenuação na Rejeição (dB)", min_value=10.0, max_value=120.0, value=40.0)
+
+# 1. Detalhamento técnico
+st.info(f"**{filter_type}:** {FILTER_INFO[filter_type]}")
+st.info(f"**Resposta {response_type}:** {RESPONSE_INFO[response_type]}")
+
+# Cálculos dos componentes
+result = synthesize_lc(
+    filter_type, response_type, order, z0, f1, f2, ripple_db, stopband_db, first_element, cauer_code
+)
+
+# 2. Esquemático do Circuito
+if result["components"]:
+    st.subheader("Esquemático do Circuito")
+    schem_fig = draw_filter_schematic(result["components"], z0, result["r_load"])
+    st.pyplot(schem_fig, use_container_width=True)
+    plt.close(schem_fig)
+
+st.divider()
+
+# 3. Componentes Calculados (L e C)
+st.subheader("Componentes Calculados (L e C)")
+st.caption(f"Fonte (Rs): {z0:.2f} Ω | Carga (RL): {result['r_load']:.2f} Ω")
+if result["note"]:
+    st.warning(result["note"])
+else:
+    df = pd.DataFrame(result["components"])[
+        ["Componente", "Ramo", "g_k (Função)", "Sem Frequência (ω=1)", "Valor Final"]
+    ]
+    st.dataframe(df, use_container_width=True, hide_index=True)
+
+st.divider()
+
+# 4. Análise em Frequência com zoom no eixo X e marcadores de corte
+st.subheader(f"Análise em Frequência ({freq_unit})")
+
+compare = st.checkbox(
+    "Comparar respostas (Butterworth, Chebyshev I/II, Bessel e Elíptico)",
+    value=True,
+)
+zoom_decades = st.slider(
+    "Zoom do Eixo X (décadas em torno da frequência central — menor valor = mais zoom)",
+    min_value=0.1,
+    max_value=3.0,
+    value=1.5,
+    step=0.1,
+)
+x_scale_mode = st.radio("Escala do Eixo X", ["Logarítmica", "Linear"], horizontal=True)
+
+freqs, mag_db, phase_deg, gd_s = compute_bode(
+    filter_type, response_type, order, f1, f2, ripple_db, stopband_db, decades=zoom_decades
+)
+
+responses_to_plot = (
+    ["Butterworth", "Chebyshev Tipo I", "Chebyshev Tipo II", "Bessel", "Elíptico (Cauer)"]
+    if compare
+    else [response_type]
+)
+
+curves = {}
+for resp in responses_to_plot:
+    if resp == response_type:
+        curves[resp] = (freqs, mag_db, phase_deg, gd_s)
+    else:
+        curves[resp] = compute_bode(
+            filter_type, resp, order, f1, f2, ripple_db, stopband_db, decades=zoom_decades
+        )
+
+plot_fn = (
+    (lambda ax, x, y, **kw: ax.semilogx(x, y, **kw))
+    if x_scale_mode == "Logarítmica"
+    else (lambda ax, x, y, **kw: ax.plot(x, y, **kw))
+)
+
+tab_mag, tab_phase, tab_gd = st.tabs(["Magnitude (dB)", "Fase (°)", "Atraso de Grupo"])
+
+with tab_mag:
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+    for resp, (f_arr, m_arr, _, _) in curves.items():
+        lw = 2.4 if resp == response_type else 1.4
+        ls = "-" if resp == response_type else "--"
+        plot_fn(ax, f_arr / scale, m_arr, linewidth=lw, linestyle=ls, label=resp)
+    ax.axhline(-3.0, color="red", linestyle=":", linewidth=1.0, label="-3 dB")
+    add_cutoff_markers(ax, freqs, mag_db, f1, f2, scale, freq_unit, "dB")
+    ax.set_xlabel(f"Frequência ({freq_unit})")
+    ax.set_ylabel("Magnitude (dB)")
+    ax.set_ylim(-80, 5)
+    ax.grid(True, which="both", linestyle=":", alpha=0.6)
+    ax.legend()
+    st.pyplot(fig, use_container_width=True)
+    plt.close(fig)
+
+with tab_phase:
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+    for resp, (f_arr, _, p_arr, _) in curves.items():
+        lw = 2.4 if resp == response_type else 1.4
+        ls = "-" if resp == response_type else "--"
+        plot_fn(ax, f_arr / scale, p_arr, linewidth=lw, linestyle=ls, label=resp)
+    add_cutoff_markers(ax, freqs, phase_deg, f1, f2, scale, freq_unit, "°")
+    ax.set_xlabel(f"Frequência ({freq_unit})")
+    ax.set_ylabel("Fase Desenrolada (°)")
+    ax.grid(True, which="both", linestyle=":", alpha=0.6)
+    ax.legend()
+    st.pyplot(fig, use_container_width=True)
+    plt.close(fig)
+
+with tab_gd:
+    _, time_unit = scale_time_axis(gd_s)
+    unit_div = {"ps": 1e-12, "ns": 1e-9, "µs": 1e-6, "ms": 1e-3, "s": 1.0}[time_unit]
+
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+    y_peaks = []
+    for resp, (f_arr, _, _, g_arr) in curves.items():
+        g_scaled = g_arr / unit_div
+        lw = 2.4 if resp == response_type else 1.4
+        ls = "-" if resp == response_type else "--"
+        plot_fn(ax, f_arr / scale, g_scaled, linewidth=lw, linestyle=ls, label=resp)
+        valid_g = g_scaled[np.isfinite(g_scaled) & (g_scaled > 0)]
+        if valid_g.size > 0:
+            y_peaks.append(np.percentile(valid_g, 98))
+
+    add_cutoff_markers(ax, freqs, gd_s / unit_div, f1, f2, scale, freq_unit, time_unit)
+    ax.set_xlabel(f"Frequência ({freq_unit})")
+    ax.set_ylabel(f"Atraso de Grupo ({time_unit})")
+    if y_peaks:
+        ax.set_ylim(0, max(y_peaks) * 1.25)
+    ax.grid(True, which="both", linestyle=":", alpha=0.6)
+    ax.legend()
+    st.pyplot(fig, use_container_width=True)
+    plt.close(fig)
