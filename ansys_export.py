@@ -598,3 +598,124 @@ def generate_lc_ansys_circuit_netlist(
         ".END",
     ])
     return "\n".join(lines) + "\n"
+    
+    def _dxf_closed_polyline(layer: str, points: list[tuple[float, float]]) -> list[str]:
+    """Cria uma polilinha 2D fechada no padrão DXF R12 (AC1009)."""
+    out = [
+        "0", "POLYLINE",
+        "8", layer,
+        "66", "1",
+        "70", "1",
+    ]
+    for px, py in points:
+        out.extend([
+            "0", "VERTEX",
+            "8", layer,
+            "10", f"{px:.4f}",
+            "20", f"{py:.4f}",
+            "30", "0.0",
+        ])
+    out.extend(["0", "SEQEND", "8", layer])
+    return out
+
+
+def _dxf_rect(layer: str, x: float, y: float, dx: float, dy: float) -> list[str]:
+    return _dxf_closed_polyline(layer, [
+        (x, y),
+        (x + dx, y),
+        (x + dx, y + dy),
+        (x, y + dy),
+    ])
+
+
+def generate_dxf_layout(design: dict) -> str:
+    """
+    Gera arquivo DXF R12 (mm) com camadas separadas para CAD, CNC/fotolitografia,
+    KiCad, CST, ADS e Ansys HFSS.
+    """
+    geom = _extract_hfss_geometry(design)
+    h_mm = float(design["h_mm"])
+    xmin, xmax, ymin, ymax = geom["bbox"]
+    margin_y = max(8.0, 5.0 * h_mm)
+
+    layers = [
+        ("TOP_COPPER", 30),     # Laranja
+        ("COPPER_CUTS", 1),     # Vermelho
+        ("GROUND_DGS", 4),      # Ciano
+        ("VIAS", 2),            # Amarelo
+        ("BOARD_OUTLINE", 3),   # Verde
+    ]
+
+    dxf = [
+        "0", "SECTION",
+        "2", "HEADER",
+        "9", "$ACADVER", "1", "AC1009",
+        "9", "$MEASUREMENT", "70", "1",
+        "0", "ENDSEC",
+        "0", "SECTION",
+        "2", "TABLES",
+        "0", "TABLE",
+        "2", "LTYPE",
+        "70", "1",
+        "0", "LTYPE",
+        "2", "CONTINUOUS",
+        "70", "0",
+        "3", "Solid line",
+        "72", "65",
+        "73", "0",
+        "40", "0.0",
+        "0", "ENDTAB",
+        "0", "TABLE",
+        "2", "LAYER",
+        "70", str(len(layers)),
+    ]
+
+    for name, color in layers:
+        dxf.extend([
+            "0", "LAYER",
+            "2", name,
+            "70", "0",
+            "62", str(color),
+            "6", "CONTINUOUS",
+        ])
+
+    dxf.extend([
+        "0", "ENDTAB",
+        "0", "ENDSEC",
+        "0", "SECTION",
+        "2", "ENTITIES",
+    ])
+
+    # Contorno da placa
+    dxf.extend(_dxf_rect(
+        "BOARD_OUTLINE", xmin, ymin - margin_y, xmax - xmin, (ymax - ymin) + 2.0 * margin_y
+    ))
+
+    # Trilhas retangulares e polígonos radiais (camada superior)
+    for rx, ry, dx, dy in geom["rects"]:
+        dxf.extend(_dxf_rect("TOP_COPPER", rx, ry, dx, dy))
+    for pts in geom["polys"]:
+        dxf.extend(_dxf_closed_polyline("TOP_COPPER", pts))
+
+    # Recortes na trilha superior (Spurline / SRR)
+    for cx, cy, dx, dy in geom["copper_cuts"]:
+        dxf.extend(_dxf_rect("COPPER_CUTS", cx, cy, dx, dy))
+
+    # Recortes DGS no plano de terra
+    for dx0, dy0, dx, dy in geom["dgs_cuts"]:
+        dxf.extend(_dxf_rect("GROUND_DGS", dx0, dy0, dx, dy))
+
+    # Vias metálicas ao terra
+    for vx, vy, vr in geom["vias"]:
+        dxf.extend([
+            "0", "CIRCLE",
+            "8", "VIAS",
+            "10", f"{vx:.4f}",
+            "20", f"{vy:.4f}",
+            "30", "0.0",
+            "40", f"{vr:.4f}",
+        ])
+
+    dxf.extend(["0", "ENDSEC", "0", "EOF"])
+    return "\n".join(dxf) + "\n"
+    

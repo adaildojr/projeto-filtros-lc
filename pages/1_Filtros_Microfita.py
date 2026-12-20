@@ -15,6 +15,7 @@ from ansys_export import (
     generate_hfss_script,
     generate_ansys_circuit_netlist,
     generate_touchstone_s2p,
+    generate_dxf_layout,
 )
 
 st.set_page_config(page_title="Filtros em Microfita Planar", layout="wide")
@@ -264,8 +265,8 @@ st.latex(
 
 st.divider()
 
-# 5. Exportação para Ansys HFSS e Ansys Circuit
-st.subheader("Exportação para Ansys HFSS e Ansys Circuit (AEDT)")
+# 5. Exportação para Ansys HFSS, Ansys Circuit e CAD (DXF)
+st.subheader("Exportação para Ansys HFSS, Ansys Circuit e CAD (DXF)")
 
 base_name = f"filtro_{design['filter_class']}_{order}ord".replace(" ", "_").lower()
 hfss_py = generate_hfss_script(design, er, z0, freqs_hz)
@@ -273,34 +274,45 @@ circuit_cir = generate_ansys_circuit_netlist(design, er, z0, freqs_hz)
 touchstone_s2p = generate_touchstone_s2p(
     freqs_hz, s21_db, s11_db, phase_deg, z0, f"{filter_type} - {structure}"
 )
+layout_dxf = generate_dxf_layout(design)
 
-exp1, exp2, exp3 = st.columns(3)
+exp1, exp2, exp3, exp4 = st.columns(4)
 with exp1:
     st.download_button(
-        label="Baixar Script 3D — Ansys HFSS (.py)",
+        label="Ansys HFSS 3D (.py)",
         data=hfss_py,
         file_name=f"{base_name}_hfss.py",
         mime="text/x-python",
         use_container_width=True,
     )
-    st.caption("No AEDT: **Tools → Run Script...** (cria substrato, trilhas, vias, DGS, portas e sweep).")
+    st.caption("No AEDT: **Tools → Run Script...**")
 
 with exp2:
     st.download_button(
-        label="Baixar Netlist — Ansys Circuit (.cir)",
+        label="Ansys Circuit (.cir)",
         data=circuit_cir,
         file_name=f"{base_name}_circuit.cir",
         mime="text/plain",
         use_container_width=True,
     )
-    st.caption("No AEDT: **File → Import → Nexxim Netlist** (já inclui portas e análise `.LNA`).")
+    st.caption("No AEDT: **File → Import → Nexxim Netlist**")
 
 with exp3:
     st.download_button(
-        label="Baixar Parâmetros S — Touchstone (.s2p)",
+        label="Touchstone (.s2p)",
         data=touchstone_s2p,
         file_name=f"{base_name}.s2p",
         mime="text/plain",
         use_container_width=True,
     )
-    st.caption("Importe como componente **N-Port** no Ansys Circuit ou sobreponha resultados no HFSS.")
+    st.caption("Bloco **N-Port** ou sobreposição de curvas S.")
+
+with exp4:
+    st.download_button(
+        label="Layout 2D CAD (.dxf)",
+        data=layout_dxf,
+        file_name=f"{base_name}_layout.dxf",
+        mime="application/dxf",
+        use_container_width=True,
+    )
+    st.caption("Camadas em mm para **CST, HFSS, ADS, KiCad e CNC**.")
