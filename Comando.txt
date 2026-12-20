@@ -3,3 +3,5 @@ source .venv/bin/activate
 pip install -r requirements.txt
 
 streamlit run app.py
+
+%% Atualizar o Git: git add . && git commit -m "Atualização" && git push
