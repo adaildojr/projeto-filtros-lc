@@ -4,4 +4,5 @@ pip install -r requirements.txt
 
 streamlit run app.py
 
-%% Atualizar o Git: git add . && git commit -m "Atualização" && git push
+%% Atualizar o Git: 
+git add . && git commit -m "Atualização 3" && git push

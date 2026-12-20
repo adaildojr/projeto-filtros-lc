@@ -1,7 +1,7 @@
 import numpy as np
-from scipy import optimize, signal, special
+from scipy import optimize, signal
 import matplotlib.pyplot as plt
-from matplotlib.patches import Rectangle, Wedge
+from matplotlib.patches import Rectangle
 
 from filter_engine import (
     butterworth_g_values,
@@ -10,7 +10,6 @@ from filter_engine import (
 )
 
 C0 = 299792458.0  # Velocidade da luz no vácuo (m/s)
-ETA0 = 120.0 * np.pi  # Impedância intrínseca do espaço livre (Ω)
 
 SUBSTRATE_PRESETS = {
     "FR-4 (εr = 4.4, h = 1.6 mm)": {"er": 4.4, "h_mm": 1.6, "t_mm": 0.035},
@@ -24,7 +23,7 @@ SUBSTRATE_PRESETS = {
 def microstrip_synthesis(zc: float, er: float, h_mm: float) -> dict:
     """
     Calcula largura W (mm) e permissividade efetiva (er_eff) de uma linha
-    de microfita para uma impedância característica Zc (equações de Pozar).
+    de microfita simples para impedância característica Zc (Pozar).
     """
     A = (zc / 60.0) * np.sqrt((er + 1.0) / 2.0) + ((er - 1.0) / (er + 1.0)) * (
         0.23 + 0.11 / er
@@ -49,86 +48,82 @@ def microstrip_synthesis(zc: float, er: float, h_mm: float) -> dict:
     return {"w_mm": float(w_mm), "wh": float(wh), "er_eff": float(er_eff)}
 
 
-def microstrip_er_eff_from_w(w_mm: float, er: float, h_mm: float) -> float:
-    """Calcula a permissividade efetiva dada a largura física W (mm)."""
-    wh = max(w_mm / h_mm, 1e-4)
-    return float((er + 1.0) / 2.0 + ((er - 1.0) / 2.0) / np.sqrt(1.0 + 12.0 / wh))
-
-
-def radial_stub_admittance(
-    freq_hz: np.ndarray | float,
-    r_i_m: float,
-    r_o_m: float,
-    alpha_rad: float,
-    h_m: float,
-    er_eff: float,
-) -> np.ndarray | complex:
+def coupled_er_eff_kirschning_jansen(w_h: float, s_h: float, er: float) -> tuple[float, float]:
     """
-    Admitância de entrada Y_in(f) de um stub radial em circuito aberto
-    pelo modelo de linha de transmissão radial (funções de Bessel).
+    Calcula as permissividades efetivas de modo par (er_eff_e) e ímpar (er_eff_o)
+    para linhas acopladas em microfita (Kirschning & Jansen, 1984).
     """
-    k = (2.0 * np.pi * freq_hz * np.sqrt(er_eff)) / C0
-    xi = np.maximum(k * r_i_m, 1e-9)
-    xo = np.maximum(k * r_o_m, 1e-9)
+    u = max(w_h, 1e-4)
+    g = max(s_h, 1e-4)
 
-    num = special.jv(0, xi) * special.yv(1, xo) - special.yv(0, xi) * special.jv(1, xo)
-    den = special.jv(1, xi) * special.yv(1, xo) - special.yv(1, xi) * special.jv(1, xo)
+    er_eff_single = (er + 1.0) / 2.0 + ((er - 1.0) / 2.0) / np.sqrt(1.0 + 12.0 / u)
 
-    z_in = 1j * (ETA0 * h_m / (alpha_rad * r_i_m * np.sqrt(er_eff))) * (num / den)
-    return 1.0 / z_in
+    # Modo par
+    v = (u * (20.0 + g**2)) / (10.0 + g**2) + g * np.exp(-g)
+    a_e = (
+        1.0
+        + (1.0 / 49.0) * np.log((v**4 + (v / 52.0) ** 2) / (v**4 + 0.432))
+        + (1.0 / 18.7) * np.log(1.0 + (v / 18.1) ** 3)
+    )
+    b_e = 0.564 * ((er - 0.9) / (er + 3.0)) ** 0.053
+    er_eff_e = 0.5 * (er + 1.0) + 0.5 * (er - 1.0) * (1.0 + 10.0 / v) ** (-a_e * b_e)
+
+    # Modo ímpar
+    a_o = 0.7287 * (er_eff_single - 0.5 * (er + 1.0)) * (1.0 - np.exp(-0.179 * u))
+    b_o = (0.747 * er) / (0.15 + er)
+    c_o = b_o - (b_o - 0.207) * np.exp(-0.414 * u)
+    d_o = 0.593 + 0.694 * np.exp(-0.562 * u)
+    er_eff_o = (0.5 * (er + 1.0) + a_o - er_eff_single) * np.exp(-c_o * (g**d_o)) + er_eff_single
+
+    return float(er_eff_e), float(er_eff_o)
 
 
-def solve_radial_stub_outer_radius(
-    b_target: float,
-    fc_hz: float,
-    r_i_mm: float,
-    alpha_deg: float,
-    er: float,
-    h_mm: float,
-) -> tuple[float, float, bool]:
+def coupled_microstrip_synthesis(z0e: float, z0o: float, er: float, h_mm: float) -> dict:
     """
-    Determina o raio externo r_o (mm) de um radial stub para sintetizar
-    a susceptância capacitiva b_target na frequência de corte fc.
+    Sintetiza largura W (mm) e espaçamento S (mm) de um par de linhas acopladas
+    a partir de Z0e e Z0o usando as equações de Akhtarzad (Hong & Lancaster).
     """
-    alpha_rad = np.radians(alpha_deg)
-    r_i_m = r_i_mm * 1e-3
-    h_m = h_mm * 1e-3
+    w_se = microstrip_synthesis(z0e / 2.0, er, h_mm)["wh"]
+    w_so = microstrip_synthesis(z0o / 2.0, er, h_mm)["wh"]
 
-    er_eff_est = (er + 1.0) / 2.0 + (er - 1.0) / 2.0 * 0.8
-    lambda_g_mm = (C0 / (fc_hz * np.sqrt(er_eff_est))) * 1e3
+    cosh_wse = np.cosh(0.5 * np.pi * w_se)
+    k_er = 4.0 / (1.0 + er / 2.0) if er <= 6.0 else 1.0
 
-    r_grid = np.linspace(r_i_mm + 0.05, r_i_mm + 0.38 * lambda_g_mm, 400)
-    prev_r = r_grid[0]
-    w_avg_0 = alpha_rad * 0.5 * (r_i_mm + prev_r)
-    er_0 = microstrip_er_eff_from_w(w_avg_0, er, h_mm)
-    prev_val = np.imag(radial_stub_admittance(fc_hz, r_i_m, prev_r * 1e-3, alpha_rad, h_m, er_0)) - b_target
+    def eval_w_from_s(s_h: float) -> tuple[float, float, float]:
+        g_p = np.cosh(0.5 * np.pi * s_h)
+        h_p = 0.5 * ((g_p + 1.0) * cosh_wse + g_p - 1.0)
+        w_h = (1.0 / np.pi) * np.arccosh(max(h_p, 1.0 + 1e-12)) - 0.5 * s_h
+        return w_h, g_p, h_p
 
-    bracket = None
-    for r_curr in r_grid[1:]:
-        w_avg = alpha_rad * 0.5 * (r_i_mm + r_curr)
-        er_curr = microstrip_er_eff_from_w(w_avg, er, h_mm)
-        b_curr = np.imag(radial_stub_admittance(fc_hz, r_i_m, r_curr * 1e-3, alpha_rad, h_m, er_curr))
-        val_curr = b_curr - b_target
+    def residual(s_h: float) -> float:
+        w_h, g_p, h_p = eval_w_from_s(s_h)
+        arg1 = (2.0 * h_p - g_p - 1.0) / max(g_p - 1.0, 1e-12)
+        term1 = (2.0 / np.pi) * np.arccosh(max(arg1, 1.0 + 1e-12))
+        term2 = (k_er / np.pi) * np.arccosh(max(1.0 + 2.0 * max(w_h, 1e-6) / s_h, 1.0 + 1e-12))
+        return float((term1 + term2) - w_so)
 
-        if prev_val < 0.0 <= val_curr and (b_curr - (prev_val + b_target)) > 0:
-            bracket = (prev_r, r_curr)
-            break
-        prev_r, prev_val = r_curr, val_curr
+    s_low, s_high = 1e-4, 15.0
+    if residual(s_low) * residual(s_high) < 0:
+        s_h_sol = optimize.brentq(residual, s_low, s_high, xtol=1e-6)
+    else:
+        res = optimize.minimize_scalar(lambda x: abs(residual(x)), bounds=(1e-4, 15.0), method="bounded")
+        s_h_sol = float(res.x)
 
-    if bracket is None:
-        r_fallback = r_i_mm + 0.15 * lambda_g_mm
-        er_fb = microstrip_er_eff_from_w(alpha_rad * 0.5 * (r_i_mm + r_fallback), er, h_mm)
-        return float(r_fallback), float(er_fb), False
+    w_h_sol, _, _ = eval_w_from_s(s_h_sol)
+    w_h_sol = max(w_h_sol, 1e-4)
 
-    def residual(r_mm: float) -> float:
-        w_avg = alpha_rad * 0.5 * (r_i_mm + r_mm)
-        er_c = microstrip_er_eff_from_w(w_avg, er, h_mm)
-        b_val = np.imag(radial_stub_admittance(fc_hz, r_i_m, r_mm * 1e-3, alpha_rad, h_m, er_c))
-        return float(b_val - b_target)
+    er_eff_e, er_eff_o = coupled_er_eff_kirschning_jansen(w_h_sol, s_h_sol, er)
+    er_eff_mean = ((np.sqrt(er_eff_e) + np.sqrt(er_eff_o)) / 2.0) ** 2
 
-    r_sol = optimize.brentq(residual, bracket[0], bracket[1], xtol=1e-5)
-    er_sol = microstrip_er_eff_from_w(alpha_rad * 0.5 * (r_i_mm + r_sol), er, h_mm)
-    return float(r_sol), float(er_sol), True
+    return {
+        "w_mm": float(w_h_sol * h_mm),
+        "s_mm": float(s_h_sol * h_mm),
+        "wh": float(w_h_sol),
+        "sh": float(s_h_sol),
+        "er_eff_e": er_eff_e,
+        "er_eff_o": er_eff_o,
+        "er_eff_mean": float(er_eff_mean),
+    }
 
 
 def get_lowpass_g_values(response_type: str, order: int, ripple_db: float = 0.5) -> tuple[list[float], float]:
@@ -142,41 +137,99 @@ def get_lowpass_g_values(response_type: str, order: int, ripple_db: float = 0.5)
     raise ValueError(f"Resposta não suportada: {response_type}")
 
 
-def synthesize_microstrip_lowpass(
+def synthesize_microstrip_filter(
     topology: str,
     response_type: str,
     order: int,
-    fc_hz: float,
     z0: float,
     er: float,
     h_mm: float,
+    fc_hz: float | None = None,
+    f1_hz: float | None = None,
+    f2_hz: float | None = None,
     z_high: float = 120.0,
     z_low: float = 20.0,
     ripple_db: float = 0.5,
     first_element: str = "Série (Indutor)",
-    radial_angle_deg: float = 60.0,
-    radial_ri_mm: float = 0.5,
 ) -> dict:
     """
-    Sintetiza o filtro passa-baixa em microfita para:
-      - 'Degraus (Stepped-Impedance)'
-      - 'Open Stubs (Stubs Abertos)'
-      - 'Radial Stubs (Simples)'
-      - 'Butterfly Radial Stubs (Duplos Simétricos)'
+    Sintetiza o filtro em microfita planar para:
+      - 'Degraus (Stepped-Impedance)'        [Passa-Baixa]
+      - 'Open Stubs (Stubs Abertos)'         [Passa-Baixa]
+      - 'Linhas Acopladas (Edge-Coupled)'    [Passa-Faixa]
     """
     g_list, r_load_norm = get_lowpass_g_values(response_type, order, ripple_db)
-    r_load = z0 * r_load_norm
-    start_series = first_element.startswith("Série")
-
     line_z0 = microstrip_synthesis(z0, er, h_mm)
     line_zh = microstrip_synthesis(z_high, er, h_mm)
     line_zl = microstrip_synthesis(z_low, er, h_mm)
 
-    lambda_g_zh_mm = (C0 / (fc_hz * np.sqrt(line_zh["er_eff"]))) * 1e3
-    lambda_g_zl_mm = (C0 / (fc_hz * np.sqrt(line_zl["er_eff"]))) * 1e3
-
     sections = []
     warnings = []
+
+    if topology == "Linhas Acopladas (Edge-Coupled)":
+        f0_hz = float(np.sqrt(f1_hz * f2_hz))
+        fbw = float((f2_hz - f1_hz) / f0_hz)
+
+        if fbw > 0.35:
+            warnings.append(
+                f"Largura de banda fracionária FBW = {fbw * 100:.1f}% é elevada para linhas acopladas "
+                "paralelas em borda; os espaçamentos S podem ficar muito estreitos para fabricação."
+            )
+
+        # Inversores de admitância normalizados Z0 * J_{k, k+1} para k = 0..N
+        j_norm = []
+        j_norm.append(np.sqrt((np.pi * fbw) / (2.0 * g_list[0])))
+        for k in range(order - 1):
+            j_norm.append((np.pi * fbw) / (2.0 * np.sqrt(g_list[k] * g_list[k + 1])))
+        j_norm.append(np.sqrt((np.pi * fbw) / (2.0 * g_list[-1] * r_load_norm)))
+
+        for idx, z0j in enumerate(j_norm, start=1):
+            z0e = z0 * (1.0 + z0j + z0j**2)
+            z0o = z0 * (1.0 - z0j + z0j**2)
+            geom = coupled_microstrip_synthesis(z0e, z0o, er, h_mm)
+
+            # Comprimento elétrico de λg/4 na frequência central f0
+            l_mm = (C0 / (4.0 * f0_hz * np.sqrt(geom["er_eff_mean"]))) * 1e3
+
+            if geom["s_mm"] < 0.15:
+                warnings.append(
+                    f"Seção {idx}: espaçamento S = {geom['s_mm']:.3f} mm (< 0.15 mm), difícil de fresar/corroer."
+                )
+
+            sections.append(
+                {
+                    "Seção": idx,
+                    "kind": "coupled_section",
+                    "Z0·J": float(z0j),
+                    "Z0e (Ω)": float(z0e),
+                    "Z0o (Ω)": float(z0o),
+                    "ε_eff,e": geom["er_eff_e"],
+                    "ε_eff,o": geom["er_eff_o"],
+                    "W (mm)": geom["w_mm"],
+                    "S (mm)": geom["s_mm"],
+                    "L (mm)": float(l_mm),
+                }
+            )
+
+        return {
+            "topology": topology,
+            "filter_class": "bandpass",
+            "sections": sections,
+            "line_z0": line_z0,
+            "line_zh": line_zh,
+            "line_zl": line_zl,
+            "r_load": z0,
+            "f0_hz": f0_hz,
+            "fbw": fbw,
+            "warnings": warnings,
+            "h_mm": h_mm,
+        }
+
+    # --- Topologias Passa-Baixa (Degraus e Open Stubs) ---
+    r_load = z0 * r_load_norm
+    start_series = first_element.startswith("Série")
+    lambda_g_zh_mm = (C0 / (fc_hz * np.sqrt(line_zh["er_eff"]))) * 1e3
+    lambda_g_zl_mm = (C0 / (fc_hz * np.sqrt(line_zl["er_eff"]))) * 1e3
 
     for idx, g in enumerate(g_list, start=1):
         is_series = (idx % 2 == 1) if start_series else (idx % 2 == 0)
@@ -200,9 +253,6 @@ def synthesize_microstrip_lowpass(
                     "θ (°)": theta_deg,
                     "W (mm)": line_zh["w_mm"],
                     "L (mm)": l_mm,
-                    "r_i (mm)": None,
-                    "r_o (mm)": None,
-                    "α (°)": None,
                 }
             )
         else:
@@ -225,12 +275,8 @@ def synthesize_microstrip_lowpass(
                         "θ (°)": theta_deg,
                         "W (mm)": line_zl["w_mm"],
                         "L (mm)": l_mm,
-                        "r_i (mm)": None,
-                        "r_o (mm)": None,
-                        "α (°)": None,
                     }
                 )
-
             elif topology == "Open Stubs (Stubs Abertos)":
                 theta_rad = np.arctan((g * z_low) / z0)
                 theta_deg = np.degrees(theta_rad)
@@ -246,67 +292,12 @@ def synthesize_microstrip_lowpass(
                         "θ (°)": theta_deg,
                         "W (mm)": line_zl["w_mm"],
                         "L (mm)": l_mm,
-                        "r_i (mm)": None,
-                        "r_o (mm)": None,
-                        "α (°)": None,
-                    }
-                )
-
-            elif topology == "Radial Stubs (Simples)":
-                b_target = g / z0
-                r_o_mm, er_rad, ok = solve_radial_stub_outer_radius(
-                    b_target, fc_hz, radial_ri_mm, radial_angle_deg, er, h_mm
-                )
-                if not ok:
-                    warnings.append(
-                        f"Seção {idx} (Radial Stub): solução próxima da ressonância; ajuste o ângulo α ou r_i."
-                    )
-                sections.append(
-                    {
-                        "Estágio": idx,
-                        "kind": "radial_stub",
-                        "Elemento": "Radial Stub Shunt (C)",
-                        "g_k": g,
-                        "Zc (Ω)": np.nan,
-                        "ε_eff": er_rad,
-                        "θ (°)": np.nan,
-                        "W (mm)": np.nan,
-                        "L (mm)": r_o_mm - radial_ri_mm,
-                        "r_i (mm)": radial_ri_mm,
-                        "r_o (mm)": r_o_mm,
-                        "α (°)": radial_angle_deg,
-                    }
-                )
-
-            elif topology == "Butterfly Radial Stubs (Duplos Simétricos)":
-                # Dois stubs radiais idênticos em paralelo: cada asa contribui com g_k / (2 * Z0)
-                b_target_each = (g / z0) / 2.0
-                r_o_mm, er_rad, ok = solve_radial_stub_outer_radius(
-                    b_target_each, fc_hz, radial_ri_mm, radial_angle_deg, er, h_mm
-                )
-                if not ok:
-                    warnings.append(
-                        f"Seção {idx} (Butterfly Stub): solução próxima da ressonância; ajuste o ângulo α ou r_i."
-                    )
-                sections.append(
-                    {
-                        "Estágio": idx,
-                        "kind": "butterfly_radial_stub",
-                        "Elemento": "Butterfly Radial Stub (2x)",
-                        "g_k": g,
-                        "Zc (Ω)": np.nan,
-                        "ε_eff": er_rad,
-                        "θ (°)": np.nan,
-                        "W (mm)": np.nan,
-                        "L (mm)": r_o_mm - radial_ri_mm,
-                        "r_i (mm)": radial_ri_mm,
-                        "r_o (mm)": r_o_mm,
-                        "α (°)": radial_angle_deg,
                     }
                 )
 
     return {
         "topology": topology,
+        "filter_class": "lowpass",
         "sections": sections,
         "line_z0": line_z0,
         "line_zh": line_zh,
@@ -331,8 +322,6 @@ def simulate_abcd_response(
     C = np.zeros(n_pts, dtype=complex)
     D = np.ones(n_pts, dtype=complex)
 
-    h_m = design["h_mm"] * 1e-3
-
     for sec in design["sections"]:
         kind = sec["kind"]
         if kind in ("series_line", "shunt_step"):
@@ -355,20 +344,24 @@ def simulate_abcd_response(
             c_i = y_stub
             d_i = np.ones(n_pts, dtype=complex)
 
-        elif kind in ("radial_stub", "butterfly_radial_stub"):
-            mult = 2.0 if kind == "butterfly_radial_stub" else 1.0
-            y_rad = mult * radial_stub_admittance(
-                freqs_hz,
-                sec["r_i (mm)"] * 1e-3,
-                sec["r_o (mm)"] * 1e-3,
-                np.radians(sec["α (°)"]),
-                h_m,
-                sec["ε_eff"],
-            )
-            a_i = np.ones(n_pts, dtype=complex)
-            b_i = np.zeros(n_pts, dtype=complex)
-            c_i = y_rad
-            d_i = np.ones(n_pts, dtype=complex)
+        elif kind == "coupled_section":
+            z0e = sec["Z0e (Ω)"]
+            z0o = sec["Z0o (Ω)"]
+            l_m = sec["L (mm)"] * 1e-3
+            th_e = (2.0 * np.pi * freqs_hz * np.sqrt(sec["ε_eff,e"]) / C0) * l_m
+            th_o = (2.0 * np.pi * freqs_hz * np.sqrt(sec["ε_eff,o"]) / C0) * l_m
+
+            sin_e = np.where(np.abs(np.sin(th_e)) < 1e-12, 1e-12, np.sin(th_e))
+            sin_o = np.where(np.abs(np.sin(th_o)) < 1e-12, 1e-12, np.sin(th_o))
+
+            z11 = -0.5j * (z0e * (np.cos(th_e) / sin_e) + z0o * (np.cos(th_o) / sin_o))
+            z21 = -0.5j * (z0e / sin_e - z0o / sin_o)
+            z21 = np.where(np.abs(z21) < 1e-12, 1e-12 + 0j, z21)
+
+            a_i = z11 / z21
+            b_i = (z11**2 - z21**2) / z21
+            c_i = 1.0 / z21
+            d_i = a_i
 
         A_new = A * a_i + B * c_i
         B_new = A * b_i + B * d_i
@@ -387,21 +380,26 @@ def simulate_abcd_response(
     return s21_db, s11_db, phase_deg
 
 
-def simulate_ideal_lc_lowpass(
+def simulate_ideal_lc_filter(
+    filter_class: str,
     response_type: str,
     order: int,
-    fc_hz: float,
     freqs_hz: np.ndarray,
+    fc_hz: float | None = None,
+    f1_hz: float | None = None,
+    f2_hz: float | None = None,
     ripple_db: float = 0.5,
 ) -> np.ndarray:
     """Resposta ideal |H(jω)| (dB) do protótipo LC concentrado para comparação."""
-    wc = 2.0 * np.pi * fc_hz
+    btype = "bandpass" if filter_class == "bandpass" else "lowpass"
+    wn = [2.0 * np.pi * f1_hz, 2.0 * np.pi * f2_hz] if filter_class == "bandpass" else 2.0 * np.pi * fc_hz
+
     if response_type == "Butterworth":
-        b, a = signal.butter(order, wc, btype="lowpass", analog=True)
+        b, a = signal.butter(order, wn, btype=btype, analog=True)
     elif response_type == "Chebyshev Tipo I":
-        b, a = signal.cheby1(order, ripple_db, wc, btype="lowpass", analog=True)
+        b, a = signal.cheby1(order, ripple_db, wn, btype=btype, analog=True)
     elif response_type == "Bessel":
-        b, a = signal.bessel(order, wc, btype="lowpass", analog=True, norm="mag")
+        b, a = signal.bessel(order, wn, btype=btype, analog=True, norm="mag")
     else:
         raise ValueError("Resposta inválida.")
     _, h = signal.freqs(b, a, worN=2.0 * np.pi * freqs_hz)
@@ -410,18 +408,76 @@ def simulate_ideal_lc_lowpass(
 
 def draw_microstrip_layout(design: dict):
     """Renderiza o layout planar 2D em escala real (mm) do filtro em microfita."""
-    fig, ax = plt.subplots(figsize=(11, 4.6))
+    fig, ax = plt.subplots(figsize=(11, 4.8))
     copper = "#D97706"
     edge = "#78350F"
 
     w0 = design["line_z0"]["w_mm"]
-    wh = design["line_zh"]["w_mm"]
     feed_len = max(4.0, 2.5 * w0)
 
+    if design["filter_class"] == "bandpass":
+        x_cursor = 0.0
+        y_center = 0.0
+
+        # Alimentação de entrada (Z0)
+        ax.add_patch(Rectangle((x_cursor, y_center - w0 / 2.0), feed_len, w0, facecolor=copper, edgecolor=edge, lw=1.0))
+        ax.text(x_cursor + feed_len / 2.0, y_center - w0 / 2.0 - 1.2, f"Z0\nW={w0:.2f}", ha="center", va="top", fontsize=7.5)
+        x_cursor += feed_len
+
+        y_min, y_max = y_center - w0 / 2.0, y_center + w0 / 2.0
+
+        for idx, sec in enumerate(design["sections"]):
+            w = sec["W (mm)"]
+            s = sec["S (mm)"]
+            l = sec["L (mm)"]
+
+            ax.add_patch(Rectangle((x_cursor, y_center - w / 2.0), l, w, facecolor=copper, edgecolor=edge, lw=1.0))
+
+            y_next = y_center + w + s
+            ax.add_patch(Rectangle((x_cursor, y_next - w / 2.0), l, w, facecolor=copper, edgecolor=edge, lw=1.0))
+
+            ax.text(
+                x_cursor + l / 2.0,
+                y_next + w / 2.0 + 0.8,
+                f"S{idx + 1}\nL={l:.2f} | W={w:.2f}\nS={s:.2f}",
+                ha="center",
+                va="bottom",
+                fontsize=7.0,
+            )
+
+            y_min = min(y_min, y_center - w / 2.0)
+            y_max = max(y_max, y_next + w / 2.0)
+
+            x_cursor += l
+            y_center = y_next
+
+        # Alimentação de saída (Z0)
+        ax.add_patch(Rectangle((x_cursor, y_center - w0 / 2.0), feed_len, w0, facecolor=copper, edgecolor=edge, lw=1.0))
+        ax.text(x_cursor + feed_len / 2.0, y_center - w0 / 2.0 - 1.2, f"Z0\nW={w0:.2f}", ha="center", va="top", fontsize=7.5)
+        x_cursor += feed_len
+        y_min = min(y_min, y_center - w0 / 2.0)
+        y_max = max(y_max, y_center + w0 / 2.0)
+
+        ax.set_facecolor("#F3F4F6")
+        ax.set_aspect("equal", adjustable="datalim")
+        pad_x = max(3.0, 0.06 * x_cursor)
+        pad_y = max(4.5, 0.35 * (y_max - y_min))
+        ax.set_xlim(-pad_x, x_cursor + pad_x)
+        ax.set_ylim(y_min - pad_y, y_max + pad_y)
+        ax.set_xlabel("Comprimento X (mm)")
+        ax.set_ylabel("Largura Y (mm)")
+        ax.set_title(
+            f"Layout Planar 2D — {design['topology']} (Comprimento total ≈ {x_cursor:.2f} mm)"
+        )
+        ax.grid(True, linestyle=":", alpha=0.5)
+        fig.tight_layout()
+        return fig
+
+    # --- Layout para Passa-Baixa (Degraus e Open Stubs) ---
+    wh = design["line_zh"]["w_mm"]
     x_cursor = 0.0
     y_extent = max(w0, 4.0)
 
-    # Linha de alimentação de entrada (Z0)
     ax.add_patch(Rectangle((x_cursor, -w0 / 2.0), feed_len, w0, facecolor=copper, edgecolor=edge, lw=1.0))
     ax.text(x_cursor + feed_len / 2.0, -w0 / 2.0 - 1.2, f"Z0\nW={w0:.2f}", ha="center", va="top", fontsize=7.5)
     x_cursor += feed_len
@@ -471,84 +527,6 @@ def draw_microstrip_layout(design: dict):
             x_cursor += w
             y_extent = max(y_extent, wh / 2.0 + l)
 
-        elif kind == "radial_stub":
-            ri = sec["r_i (mm)"]
-            ro = sec["r_o (mm)"]
-            alpha = sec["α (°)"]
-            direction = 1.0 if stub_count % 2 == 0 else -1.0
-            stub_count += 1
-
-            neck = max(wh, 0.6)
-            ax.add_patch(Rectangle((x_cursor, -wh / 2.0), neck, wh, facecolor=copper, edgecolor=edge, lw=0.8))
-            cx = x_cursor + neck / 2.0
-            cy = (wh / 2.0) if direction > 0 else -(wh / 2.0)
-
-            theta_center = 90.0 if direction > 0 else 270.0
-            wedge = Wedge(
-                (cx, cy),
-                r=ro,
-                theta1=theta_center - alpha / 2.0,
-                theta2=theta_center + alpha / 2.0,
-                width=max(ro - ri, 0.1),
-                facecolor=copper,
-                edgecolor=edge,
-                lw=1.0,
-            )
-            ax.add_patch(wedge)
-            neck_y = cy if direction > 0 else cy - ri
-            ax.add_patch(Rectangle((cx - neck / 2.0, neck_y), neck, ri, facecolor=copper, edgecolor=edge, lw=0.8))
-
-            tip_y = (cy + ro + 0.9) if direction > 0 else (cy - ro - 0.9)
-            va = "bottom" if direction > 0 else "top"
-            ax.text(
-                cx,
-                tip_y,
-                f"Rad {idx}\nro={ro:.2f}\nα={alpha:.0f}°",
-                ha="center",
-                va=va,
-                fontsize=7.2,
-            )
-            x_cursor += neck
-            y_extent = max(y_extent, abs(cy) + ro)
-
-        elif kind == "butterfly_radial_stub":
-            ri = sec["r_i (mm)"]
-            ro = sec["r_o (mm)"]
-            alpha = sec["α (°)"]
-
-            neck = max(wh, 0.6)
-            ax.add_patch(Rectangle((x_cursor, -wh / 2.0), neck, wh, facecolor=copper, edgecolor=edge, lw=0.8))
-            cx = x_cursor + neck / 2.0
-
-            # Duas asas simétricas (superior em 90° e inferior em 270°)
-            for direction, theta_center in [(1.0, 90.0), (-1.0, 270.0)]:
-                cy = (wh / 2.0) if direction > 0 else -(wh / 2.0)
-                wedge = Wedge(
-                    (cx, cy),
-                    r=ro,
-                    theta1=theta_center - alpha / 2.0,
-                    theta2=theta_center + alpha / 2.0,
-                    width=max(ro - ri, 0.1),
-                    facecolor=copper,
-                    edgecolor=edge,
-                    lw=1.0,
-                )
-                ax.add_patch(wedge)
-                neck_y = cy if direction > 0 else cy - ri
-                ax.add_patch(Rectangle((cx - neck / 2.0, neck_y), neck, ri, facecolor=copper, edgecolor=edge, lw=0.8))
-
-            ax.text(
-                cx,
-                wh / 2.0 + ro + 0.9,
-                f"Bfly {idx}\nro={ro:.2f}\nα={alpha:.0f}°",
-                ha="center",
-                va="bottom",
-                fontsize=7.2,
-            )
-            x_cursor += neck
-            y_extent = max(y_extent, wh / 2.0 + ro)
-
-    # Linha de alimentação de saída (Z0)
     ax.add_patch(Rectangle((x_cursor, -w0 / 2.0), feed_len, w0, facecolor=copper, edgecolor=edge, lw=1.0))
     ax.text(x_cursor + feed_len / 2.0, -w0 / 2.0 - 1.2, f"Z0\nW={w0:.2f}", ha="center", va="top", fontsize=7.5)
     x_cursor += feed_len
